@@ -71,7 +71,7 @@ let chauffeEnCours = false;
 // L'etat de la partie. Un seul objet : il n'y a qu'une partie a la fois.
 const partie = {
   mode: "seul",
-  joueurs: [],      // { nom, feuille, estIA }
+  joueurs: [],      // { nom, feuille, estIA, estJustine }
   courant: 0,       // a qui de jouer
   vu: 0,            // quelle feuille est affichee
   tour: 1,
@@ -217,11 +217,14 @@ function nouvellePartie(mode, noms = NOMS_PAR_DEFAUT) {
   // « Vous l'emportez » et non « Vous l'emporte », et deviner cela sur le nom
   // serait fragile.
   const neuve = (nom, options = {}) =>
-    ({ nom, feuille: moteur.feuilleVide(), estIA: false, estVous: false, ...options });
+    ({ nom, feuille: moteur.feuilleVide(), estIA: false, estVous: false,
+       estJustine: false, ...options });
   partie.joueurs = mode === "seul"
     ? [neuve("Vous", { estVous: true })]
     : mode === "ia"
       ? [neuve("Vous", { estVous: true }), neuve("IA", { estIA: true })]
+    : mode === "justine"
+      ? [neuve("Vous", { estVous: true }), neuve("Justine", { estIA: true, estJustine: true })]
       : [neuve(noms[0]), neuve(noms[1])];
   partie.courant = 0;
   partie.vu = 0;
@@ -377,14 +380,17 @@ async function tourIA() {
   const joueur = partie.joueurs[partie.courant];
   // `jouerTour` invalide l'analyse retenue par le moteur ; `commencerTour` en
   // refera une pour le joueur humain.
-  const deroule = moteur.jouerTour(joueur.feuille);
+  const deroule = moteur.jouerTour(joueur.feuille, { justine: joueur.estJustine });
   joueur.feuille = deroule.feuille;
   partie.analyse = null;
   partie.vu = partie.courant;
   partie.iaAJoue = true;    // la sauvegarde qui suit est donc reprenable
   rendre();
 
-  await annoncer(`L'IA joue`, corpsTourIA(deroule), "Suite");
+  const replique = joueur.estJustine
+    ? `<p class="valeur">« ${repliqueJustine(deroule, feuillePleine(joueur))} »</p>` : "";
+  await annoncer(joueur.estJustine ? "Justine joue" : "L'IA joue",
+    corpsTourIA(deroule) + replique, "Suite");
   await avancerApresIA();
 }
 
@@ -425,6 +431,37 @@ function corpsTourIA(d) {
      ${d.points} point${d.points > 1 ? "s" : ""}.</p>`;
 }
 
+/// Ce que dit Justine en posant ses des.
+///
+/// Ses des sont pipes et sa derniere case yam est toujours un yam (voir
+/// `yam_core::justine`). Elle nie, mais l'appli, elle, l'avoue a la fin.
+const REPLIQUES = {
+  yamFinal: ["Et un yam pour finir. Comme d'habitude.",
+             "Dernière main, yam. Je n'y peux rien, c'est eux.",
+             "Je le sentais, celui-là."],
+  yam: ["Oh, un yam. Tiens.", "Yam. Tu notes ?", "C'est pas de la chance, c'est du poignet."],
+  yamBarre: ["Les yams, c'est surfait. J'en ferai un autre.", "Je le barre, mais avec panache."],
+  barree: ["Celle-là, on n'en parle à personne.", "Ça n'arrive jamais, d'habitude."],
+  gros: ["Pas mal, hein ?", "J'aurais pu faire mieux.", "Tu veux que je t'apprenne ?"],
+  sec: ["Sec, bien sûr.", "Du premier coup. Je dis ça, je dis rien."],
+  banal: ["Je prends.", "Attends, j'ai un plan.", "C'est pour le bonus.",
+          "Je garde du désordre pour la fin.", "À toi.", "Tranquille."],
+};
+
+function repliqueJustine(d, partieFinie) {
+  const barree = d.points === 0;
+  const yam = d.nom_ligne === "yam";
+  const main = d[`main${d.main_retenue}`];
+  const choix = yam && !barree ? (partieFinie ? "yamFinal" : "yam")
+    : yam ? "yamBarre"
+    : barree ? "barree"
+    : d.points >= 50 ? "gros"
+    : main.sec && d.colonne === constantes.C_SEC ? "sec"
+    : "banal";
+  const r = REPLIQUES[choix];
+  return r[Math.floor(Math.random() * r.length)];
+}
+
 function feuillePleine(joueur) {
   return !joueur.feuille.some((v) => v === constantes.VIDE);
 }
@@ -441,6 +478,11 @@ function annoncerFin() {
     corps += `<p>${a.score === b.score ? "Match nul."
       : gagnant.estVous ? "<b>Vous l'emportez !</b>"
       : `<b>${echapper(gagnant.nom)}</b> l'emporte.`}</p>`;
+  }
+  // La plaisanterie s'arrete la ou elle tromperait : on dit que c'etait truque.
+  if (partie.joueurs.some((j) => j.estJustine)) {
+    corps += `<p class="valeur">Les dés de Justine sont légèrement pipés, et son
+      dernier yam est garanti. Les vôtres sont honnêtes.</p>`;
   }
   ouvrirPanneau("Partie terminée", corps, [
     { texte: "Nouvelle partie", action: () => { fermerPanneau(); rejouer(); } },
@@ -930,7 +972,7 @@ function sauverPartie() {
   ecrireMemoire(CLE_PARTIE, {
     mode: partie.mode,
     joueurs: partie.joueurs.map((j) => ({
-      nom: j.nom, estIA: j.estIA, estVous: j.estVous, feuille: Array.from(j.feuille),
+      nom: j.nom, estIA: j.estIA, estVous: j.estVous, estJustine: j.estJustine, feuille: Array.from(j.feuille),
     })),
     courant: partie.courant, tour: partie.tour, etat: partie.etat,
     des: partie.des, relance: partie.relance, relances: partie.relances,
@@ -979,7 +1021,7 @@ function reprendrePartie() {
 
 /// Un resume d'une ligne, pour le bouton de reprise.
 function resumeParties(s) {
-  const nom = { seul: "Seul", ia: "Contre l'IA", duo: "À deux" }[s.mode] || s.mode;
+  const nom = { seul: "Seul", ia: "Contre l'IA", justine: "Contre Justine", duo: "À deux" }[s.mode] || s.mode;
   const scores = s.joueurs.map((j) => moteur.scoreTotal(Int32Array.from(j.feuille)));
   return `${nom} — tour ${s.tour} sur ${constantes.NB_CASES}, ${scores.join(" contre ")} points`;
 }
@@ -1024,7 +1066,7 @@ function montrerHistorique() {
 
   const quand = (t) => new Date(t).toLocaleDateString("fr-FR",
     { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
-  const nomMode = { seul: "Seul", ia: "IA", duo: "À deux" };
+  const nomMode = { seul: "Seul", ia: "IA", justine: "Justine", duo: "À deux" };
 
   const lignes = h.map((p) => {
     const detail = p.scores.map((s) => `${s.score}`).join(" − ");
@@ -1375,7 +1417,7 @@ function sectionDes(d) {
     .join("");
   return `<h3>Les dés sont-ils équilibrés ?</h3>
     <p>Oui. Sur <b>${nombre(d.lancers)}</b> lancers, aucun test ne décèle le
-       moindre écart.</p>
+       moindre écart. Seule exception, assumée : ceux de Justine.</p>
     <div class="large"><table>
       <tr><th>test</th><th>khi²</th><th>ddl</th><th>écart</th></tr>${tests}
     </table></div>
@@ -1478,7 +1520,7 @@ $("bouton-menu").addEventListener("click", () => {
     } });
   }
   ouvrirPanneau("Menu",
-    `<p class="valeur">Mode « ${{ seul: "seul", ia: "contre l'IA", duo: "à deux" }[partie.mode]} »,
+    `<p class="valeur">Mode « ${{ seul: "seul", ia: "contre l'IA", justine: "contre Justine", duo: "à deux" }[partie.mode]} »,
      tour ${partie.tour} sur ${constantes.NB_CASES}.</p>` +
     (enCours ? `<p class="valeur">« Changer de mode » garde la partie : l'accueil
        proposera de la reprendre.</p>` : ""),

@@ -175,9 +175,11 @@ export class Moteur {
 
   /// Fait jouer un tour entier par l'IA. Rend le deroule, feuille resultante
   /// comprise.
-  jouerTour(feuille) {
+  ///
+  /// `justine` fait jouer Justine, l'adversaire aux des pipes, a sa place.
+  jouerTour(feuille, { justine = false } = {}) {
     this.ecrireFeuille(feuille);
-    this.#verifier(this.#ex.yam_jouer_tour());
+    this.#verifier(justine ? this.#ex.yam_jouer_tour_justine() : this.#ex.yam_jouer_tour());
     const deroule = JSON.parse(this.#lireSortie());
     deroule.feuille = this.lireFeuille();
     return deroule;
